@@ -246,3 +246,80 @@ export async function createStaffAccount(
   if (authError) return { error: authError, ok: false };
   return { error: null, ok: true, note: note ?? null };
 }
+
+/**
+ * Đặt lại mật khẩu cho một nhân viên đã có tài khoản.
+ *
+ * Đặt lại mật khẩu là chiếm quyền vào tài khoản người khác, nên có hai rào:
+ * phải có quyền staff.create (đúng quyền dùng để tạo tài khoản), và không ai
+ * đụng được vào mật khẩu chủ studio ngoài chính người đó. Thiếu rào thứ hai
+ * thì một Quản lý chỉ cần đặt lại mật khẩu chủ studio là chiếm được toàn quyền.
+ */
+export async function resetStaffPassword(
+  _prev: StaffFormState,
+  formData: FormData,
+): Promise<StaffFormState> {
+  const me = await requirePermission("staff.create");
+  const supabase = await createClient();
+
+  const id = toNumber(formData.get("staff_id"));
+  if (!id) return { error: "Thiếu hồ sơ nhân viên.", ok: false };
+
+  const password = String(formData.get("password") ?? "");
+  if (password.length < MIN_PASSWORD) {
+    return { error: `Mật khẩu phải từ ${MIN_PASSWORD} ký tự trở lên.`, ok: false };
+  }
+
+  const { data, error } = await supabase
+    .from("staff")
+    .select("full_name, user_id, is_owner")
+    .eq("id", id)
+    .single();
+
+  if (error || !data) return { error: "Không đọc được hồ sơ nhân viên.", ok: false };
+
+  const target = data as {
+    full_name: string;
+    user_id: string | null;
+    is_owner: boolean;
+  };
+
+  if (!target.user_id) {
+    return { error: "Hồ sơ này chưa có tài khoản để đặt lại.", ok: false };
+  }
+
+  if (target.is_owner && id !== me.id) {
+    return {
+      error:
+        "Không đặt lại được mật khẩu của chủ studio từ đây. Chủ studio tự đổi " +
+        "trong mục này, hoặc đặt lại ở bảng điều khiển Supabase.",
+      ok: false,
+    };
+  }
+
+  let admin: ReturnType<typeof createAdminClient>;
+  try {
+    admin = createAdminClient();
+  } catch (e) {
+    return {
+      error: e instanceof Error ? e.message : "Thiếu cấu hình khoá bí mật.",
+      ok: false,
+    };
+  }
+
+  const { error: authError } = await admin.auth.admin.updateUserById(
+    target.user_id,
+    { password },
+  );
+
+  if (authError) {
+    return { error: `Không đặt lại được: ${authError.message}`, ok: false };
+  }
+
+  refresh();
+  return {
+    error: null,
+    ok: true,
+    note: `Đã đặt mật khẩu mới cho ${target.full_name}. Nhắn lại cho họ và bảo đổi sau lần đăng nhập đầu.`,
+  };
+}

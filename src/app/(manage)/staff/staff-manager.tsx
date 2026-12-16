@@ -7,6 +7,7 @@ import {
   saveStaff,
   toggleStaffActive,
   createStaffAccount,
+  resetStaffPassword,
   type StaffFormState,
 } from "./actions";
 import { MIN_PASSWORD } from "./constants";
@@ -39,12 +40,26 @@ const INPUT =
 const LABEL = "mb-1.5 block text-sm font-medium text-ink-soft";
 
 /**
- * Tạo tài khoản cho một hồ sơ đang chờ đăng ký. Ô mật khẩu để type="text"
- * cố ý: chủ studio phải đọc được mật khẩu mình vừa đặt để còn nhắn cho
- * nhân viên, giấu đi thành chấm tròn chỉ tổ gõ nhầm.
+ * Ô đặt mật khẩu cho một hồ sơ, dùng chung cho hai việc: tạo tài khoản mới
+ * và đặt lại mật khẩu đã có.
+ *
+ * Ô mật khẩu để type="text" cố ý: chủ studio phải đọc được mật khẩu mình vừa
+ * đặt để còn nhắn cho nhân viên, giấu đi thành chấm tròn chỉ tổ gõ nhầm.
  */
-function AccountCreator({ staffId, name }: { staffId: number; name: string }) {
-  const [state, action, pending] = useActionState(createStaffAccount, {
+function PasswordAction({
+  staffId,
+  name,
+  serverAction,
+  openLabel,
+  tone = "brand",
+}: {
+  staffId: number;
+  name: string;
+  serverAction: (prev: StaffFormState, data: FormData) => Promise<StaffFormState>;
+  openLabel: string;
+  tone?: "brand" | "muted";
+}) {
+  const [state, action, pending] = useActionState(serverAction, {
     error: null,
     ok: false,
   } as StaffFormState);
@@ -55,9 +70,13 @@ function AccountCreator({ staffId, name }: { staffId: number; name: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="mt-1 block text-xs text-brand transition hover:text-brand-hover"
+        className={`mt-1 block text-xs transition ${
+          tone === "brand"
+            ? "text-brand hover:text-brand-hover"
+            : "text-ink-muted hover:text-ink"
+        }`}
       >
-        Tạo tài khoản
+        {openLabel}
       </button>
     );
   }
@@ -81,7 +100,7 @@ function AccountCreator({ staffId, name }: { staffId: number; name: string }) {
           disabled={pending}
           className="rounded-lg bg-brand px-2.5 py-1 text-xs font-medium text-white transition hover:bg-brand-hover disabled:opacity-50"
         >
-          {pending ? "Đang tạo…" : "Tạo"}
+          {pending ? "Đang lưu…" : "Lưu"}
         </button>
         <button
           type="button"
@@ -93,6 +112,9 @@ function AccountCreator({ staffId, name }: { staffId: number; name: string }) {
       </div>
       {state.error && <p className="w-44 text-xs text-danger">{state.error}</p>}
       {state.note && <p className="w-44 text-xs text-warn">{state.note}</p>}
+      {state.ok && !state.note && (
+        <p className="w-44 text-xs text-ok">Xong.</p>
+      )}
     </form>
   );
 }
@@ -435,10 +457,27 @@ export function StaffManager({
                   </td>
                   <td className="px-3 py-3">
                     {s.hasAccount ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-ok">
-                        <UserCheck className="size-3.5" />
-                        Đã đăng ký
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1 text-xs text-ok">
+                          <UserCheck className="size-3.5" />
+                          Đã đăng ký
+                        </span>
+                        {/* Mật khẩu chủ studio chỉ chính người đó đổi được,
+                            nếu không một Quản lý sẽ chiếm được toàn quyền. */}
+                        {canCreate && (!s.is_owner || s.id === myId) && (
+                          <PasswordAction
+                            staffId={s.id}
+                            name={s.full_name}
+                            serverAction={resetStaffPassword}
+                            openLabel={
+                              s.id === myId
+                                ? "Đổi mật khẩu của tôi"
+                                : "Đặt lại mật khẩu"
+                            }
+                            tone="muted"
+                          />
+                        )}
+                      </>
                     ) : (
                       <>
                         <span className="inline-flex items-center gap-1 text-xs text-warn">
@@ -446,7 +485,12 @@ export function StaffManager({
                           Chờ đăng ký
                         </span>
                         {canCreate && (
-                          <AccountCreator staffId={s.id} name={s.full_name} />
+                          <PasswordAction
+                            staffId={s.id}
+                            name={s.full_name}
+                            serverAction={createStaffAccount}
+                            openLabel="Tạo tài khoản"
+                          />
                         )}
                       </>
                     )}
