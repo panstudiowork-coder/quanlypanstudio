@@ -7,6 +7,8 @@ import { PageHeader, Card, StatusPill } from "@/components/ui";
 import { formatMoney, formatDateTime } from "@/lib/format";
 import { PaymentPanel, type PaymentRow } from "./payment-panel";
 import { StatusPanel } from "./status-panel";
+import { AlbumPanel, type AlbumRow } from "./album-panel";
+import { ReviewPanel, type ReviewRow } from "./review-panel";
 
 /** Supabase trả quan hệ 1-1 khi là object, khi là mảng một phần tử. */
 function one<T>(value: T | T[] | null): T | null {
@@ -99,6 +101,58 @@ export default async function OrderDetailPage({
     .order("created_at", { ascending: false })
     .limit(20);
 
+  const [{ data: albumRows }, { data: reviewRow }] = await Promise.all([
+    supabase
+      .from("albums")
+      .select(
+        `id, code, name, kind, link, access_code, photo_count, delivered_at,
+         expires_on, note`,
+      )
+      .eq("order_id", orderId)
+      .order("id"),
+    supabase
+      .from("order_reviews")
+      .select("rating, comment, reviewed_on")
+      .eq("order_id", orderId)
+      .maybeSingle(),
+  ]);
+
+  const albums: AlbumRow[] = (
+    (albumRows ?? []) as {
+      id: number;
+      code: string;
+      name: string;
+      kind: AlbumRow["kind"];
+      link: string | null;
+      access_code: string | null;
+      photo_count: number | null;
+      delivered_at: string | null;
+      expires_on: string | null;
+      note: string | null;
+    }[]
+  ).map((a) => ({
+    id: a.id,
+    code: a.code,
+    name: a.name,
+    kind: a.kind,
+    link: a.link,
+    accessCode: a.access_code,
+    photoCount: a.photo_count,
+    deliveredAt: a.delivered_at,
+    expiresOn: a.expires_on,
+    note: a.note,
+  }));
+
+  const raw = reviewRow as
+    | { rating: number; comment: string | null; reviewed_on: string }
+    | null;
+  const review: ReviewRow | null = raw
+    ? { rating: raw.rating, comment: raw.comment, reviewedOn: raw.reviewed_on }
+    : null;
+
+  // Đơn đã khoá thì chỉ chủ studio sửa được, giống các phần khác của đơn.
+  const canWriteOrder = order.is_locked ? staff.isOwner : can(staff, "orders.edit");
+
   const customer = one(order.customers);
   const status = one(order.order_statuses);
   const items = [...(order.order_items ?? [])].sort(
@@ -140,9 +194,7 @@ export default async function OrderDetailPage({
             isLocked={order.is_locked}
             canChangeStatus={can(staff, "orders.status")}
             // Khoá thì ai sửa được đơn cũng làm được, mở khoá chỉ chủ studio.
-            canLock={
-              order.is_locked ? staff.isOwner : can(staff, "orders.edit")
-            }
+            canLock={canWriteOrder}
           />
 
           <Card title="Sản phẩm & dịch vụ">
@@ -216,6 +268,10 @@ export default async function OrderDetailPage({
             canDelete={can(staff, "orders.payment.delete")}
             isLocked={order.is_locked}
           />
+
+          <AlbumPanel orderId={order.id} albums={albums} canWrite={canWriteOrder} />
+
+          <ReviewPanel orderId={order.id} review={review} canWrite={canWriteOrder} />
 
           <Card title="Lịch sử thao tác">
             {history && history.length > 0 ? (

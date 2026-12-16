@@ -181,6 +181,40 @@ export const PERMISSION_GROUPS: { title: string; items: [string, string][] }[] =
     ],
   },
   {
+    title: "Tài liệu & thông báo",
+    items: [
+      ["documents.view", "Xem tài liệu dùng chung"],
+      ["documents.edit", "Thêm, sửa, xoá tài liệu"],
+      ["announcements.edit", "Đăng thông báo nội bộ"],
+    ],
+  },
+  {
+    title: "Chấm công & lương",
+    items: [
+      ["attendance.view", "Xem công của mọi người"],
+      ["attendance.edit", "Chấm công"],
+      ["payroll.view", "Xem bảng lương toàn studio"],
+      ["payroll.edit", "Tính và sửa bảng lương"],
+      ["payroll.approve", "Chốt và mở lại kỳ lương"],
+    ],
+  },
+  {
+    title: "Công việc",
+    items: [
+      ["tasks.view", "Xem việc của mọi người"],
+      ["tasks.create", "Giao việc"],
+      ["tasks.edit", "Sửa và xoá việc"],
+    ],
+  },
+  {
+    title: "Trang phục",
+    items: [
+      ["wardrobe.view", "Xem lịch sử mượn trả"],
+      ["wardrobe.rent", "Cho thuê và nhận lại đồ"],
+      ["wardrobe.edit", "Thêm, sửa, thanh lý bộ đồ"],
+    ],
+  },
+  {
     title: "Chi phí",
     items: [
       ["expenses.view", "Xem chi phí"],

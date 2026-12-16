@@ -1,0 +1,14 @@
+# Cấu hình triển khai lên Netlify.
+#
+# Netlify tự nhận ra đây là dự án Next.js và tự dùng bộ chạy OpenNext của
+# họ, nên không cần khai báo plugin. Tệp này chỉ ghim những thứ mà để mặc
+# định thì có ngày lệch giữa máy mình và máy build của Netlify.
+
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  # Ghim Node 22 (bản LTS) cho chắc: Next 16 cần Node 20.9 trở lên, và để
+  # Netlify tự chọn thì bản mặc định của họ có thể đổi bất cứ lúc nào.
+  NODE_VERSION = "22"
