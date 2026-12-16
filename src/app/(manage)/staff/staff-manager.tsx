@@ -3,7 +3,13 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { Plus, Pencil, UserCheck, UserX, X, ShieldCheck } from "lucide-react";
-import { saveStaff, toggleStaffActive, type StaffFormState } from "./actions";
+import {
+  saveStaff,
+  toggleStaffActive,
+  createStaffAccount,
+  type StaffFormState,
+} from "./actions";
+import { MIN_PASSWORD } from "./constants";
 import { formatMoney } from "@/lib/format";
 
 export type StaffRow = {
@@ -31,6 +37,65 @@ type Option = { id: number; name: string };
 const INPUT =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-ink outline-none transition placeholder:text-ink-muted focus:border-brand focus:ring-2 focus:ring-brand/20";
 const LABEL = "mb-1.5 block text-sm font-medium text-ink-soft";
+
+/**
+ * Tạo tài khoản cho một hồ sơ đang chờ đăng ký. Ô mật khẩu để type="text"
+ * cố ý: chủ studio phải đọc được mật khẩu mình vừa đặt để còn nhắn cho
+ * nhân viên, giấu đi thành chấm tròn chỉ tổ gõ nhầm.
+ */
+function AccountCreator({ staffId, name }: { staffId: number; name: string }) {
+  const [state, action, pending] = useActionState(createStaffAccount, {
+    error: null,
+    ok: false,
+  } as StaffFormState);
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-1 block text-xs text-brand transition hover:text-brand-hover"
+      >
+        Tạo tài khoản
+      </button>
+    );
+  }
+
+  return (
+    <form action={action} className="mt-1.5 space-y-1.5">
+      <input type="hidden" name="staff_id" value={staffId} />
+      <input
+        name="password"
+        type="text"
+        required
+        minLength={MIN_PASSWORD}
+        placeholder="Mật khẩu mới"
+        aria-label={`Mật khẩu cho ${name}`}
+        autoComplete="off"
+        className="w-40 rounded-lg border border-border bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-brand"
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="submit"
+          disabled={pending}
+          className="rounded-lg bg-brand px-2.5 py-1 text-xs font-medium text-white transition hover:bg-brand-hover disabled:opacity-50"
+        >
+          {pending ? "Đang tạo…" : "Tạo"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="text-xs text-ink-muted transition hover:text-ink"
+        >
+          Thôi
+        </button>
+      </div>
+      {state.error && <p className="w-44 text-xs text-danger">{state.error}</p>}
+      {state.note && <p className="w-44 text-xs text-warn">{state.note}</p>}
+    </form>
+  );
+}
 
 function SaveButton({ editing }: { editing: boolean }) {
   const { pending } = useFormStatus();
@@ -168,10 +233,14 @@ export function StaffManager({
           {state.ok && !state.error && (
             <p
               role="status"
-              className="mb-4 rounded-lg border border-ok/30 bg-ok-soft px-3 py-2 text-sm text-ok"
+              className={`mb-4 rounded-lg border px-3 py-2 text-sm ${
+                state.note
+                  ? "border-warn/30 bg-warn-soft text-warn"
+                  : "border-ok/30 bg-ok-soft text-ok"
+              }`}
             >
-              Đã lưu. Nhân viên đăng ký bằng đúng email này sẽ tự được gắn vào
-              hồ sơ.
+              {state.note ??
+                "Đã lưu. Có đặt mật khẩu thì tài khoản đã tạo xong, nhân viên đăng nhập được ngay. Để trống thì họ tự đăng ký bằng đúng email này."}
             </p>
           )}
 
@@ -206,6 +275,28 @@ export function StaffManager({
                 className={INPUT}
               />
             </div>
+
+            {!editing && (
+              <div>
+                <label htmlFor="password" className={LABEL}>
+                  Mật khẩu đăng nhập
+                </label>
+                <input
+                  id="password"
+                  name="password"
+                  type="text"
+                  minLength={MIN_PASSWORD}
+                  placeholder={`Để trống nếu để họ tự đăng ký`}
+                  autoComplete="off"
+                  className={INPUT}
+                />
+                <p className="mt-1.5 text-xs text-ink-muted">
+                  Điền vào thì tài khoản được tạo luôn, nhân viên đăng nhập
+                  được ngay mà không cần xác nhận email. Tối thiểu{" "}
+                  {MIN_PASSWORD} ký tự. Nhớ nhắn lại mật khẩu cho họ.
+                </p>
+              </div>
+            )}
 
             <div>
               <label htmlFor="phone" className={LABEL}>
@@ -349,10 +440,15 @@ export function StaffManager({
                         Đã đăng ký
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-xs text-warn">
-                        <UserX className="size-3.5" />
-                        Chờ đăng ký
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1 text-xs text-warn">
+                          <UserX className="size-3.5" />
+                          Chờ đăng ký
+                        </span>
+                        {canCreate && (
+                          <AccountCreator staffId={s.id} name={s.full_name} />
+                        )}
+                      </>
                     )}
                   </td>
                   <td className="px-5 py-3">

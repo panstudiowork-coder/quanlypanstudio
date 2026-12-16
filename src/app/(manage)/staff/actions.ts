@@ -3,8 +3,90 @@
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { MIN_PASSWORD } from "./constants";
 
-export type StaffFormState = { error: string | null; ok: boolean };
+export type StaffFormState = {
+  error: string | null;
+  ok: boolean;
+  /** Lời nhắn khi việc đã xong nhưng không hẳn như người dùng mong đợi. */
+  note?: string | null;
+};
+
+/**
+ * Tạo tài khoản đăng nhập cho một hồ sơ nhân viên đã có sẵn.
+ *
+ * Bỏ qua bước xác nhận email vì chủ studio tự giao mật khẩu tận tay —
+ * nhân viên đăng nhập được ngay, không phải chờ thư.
+ */
+async function provisionAccount(
+  staffId: number,
+  email: string,
+  password: string,
+): Promise<{ error?: string; note?: string }> {
+  // createAdminClient ném lỗi khi thiếu khoá bí mật. Không hứng ở đây thì
+  // lỗi bay thẳng ra ngoài và làm vỡ cả trang, thay vì hiện một dòng chữ
+  // trong form — mà thiếu khoá lại đúng là tình trạng lúc mới dựng xong.
+  let admin: ReturnType<typeof createAdminClient>;
+  try {
+    admin = createAdminClient();
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Thiếu cấu hình khoá bí mật." };
+  }
+
+  const { error } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  });
+
+  // Trigger handle_new_auth_user tự gắn tài khoản mới vào hồ sơ theo email.
+  if (!error) return {};
+
+  if (!/already|registered|exists/i.test(error.message)) {
+    return { error: `Không tạo được tài khoản: ${error.message}` };
+  }
+
+  // Email đã có tài khoản từ trước. KHÔNG đổi mật khẩu của người ta — chỉ
+  // nối tài khoản sẵn có vào hồ sơ, vì trigger chỉ chạy lúc tài khoản được
+  // tạo nên tự nó không nối được nữa.
+  const { data: list, error: listError } = await admin.auth.admin.listUsers({
+    page: 1,
+    perPage: 1000,
+  });
+  if (listError) {
+    return { error: `Email này đã có tài khoản nhưng không tra được: ${listError.message}` };
+  }
+
+  const found = list.users.find((u) => (u.email ?? "").toLowerCase() === email);
+  if (!found) {
+    return {
+      error:
+        "Email này đã có tài khoản nhưng không tìm thấy trong danh sách. " +
+        "Kiểm tra lại ở Supabase → Authentication → Users.",
+    };
+  }
+
+  const { error: linkError } = await admin
+    .from("staff")
+    .update({ user_id: found.id })
+    .eq("id", staffId);
+
+  if (linkError) {
+    return {
+      error:
+        linkError.code === "23505"
+          ? "Tài khoản của email này đã gắn với một hồ sơ nhân viên khác rồi."
+          : `Không gắn được tài khoản: ${linkError.message}`,
+    };
+  }
+
+  return {
+    note:
+      "Email này đã có tài khoản từ trước nên mật khẩu cũ được giữ nguyên, " +
+      "mật khẩu bạn vừa nhập không được dùng. Hồ sơ đã gắn vào tài khoản đó.",
+  };
+}
 
 function toNumber(value: FormDataEntryValue | null): number | null {
   const s = String(value ?? "").trim();
@@ -42,6 +124,16 @@ export async function saveStaff(
     return { error: "Email không hợp lệ.", ok: false };
   }
 
+  // Mật khẩu chỉ có ý nghĩa lúc thêm người mới. Để trống thì hồ sơ vẫn
+  // được tạo và nhân viên tự đăng ký như cũ.
+  const password = id ? "" : String(formData.get("password") ?? "");
+  if (password && password.length < MIN_PASSWORD) {
+    return {
+      error: `Mật khẩu phải từ ${MIN_PASSWORD} ký tự trở lên.`,
+      ok: false,
+    };
+  }
+
   const baseSalary = toNumber(formData.get("base_salary")) ?? 0;
   if (baseSalary < 0) return { error: "Lương cứng không được âm.", ok: false };
 
@@ -61,14 +153,36 @@ export async function saveStaff(
     const { error } = await supabase.from("staff").update(payload).eq("id", id);
     if (error) return { error: `Không lưu được: ${error.message}`, ok: false };
   } else {
-    // Mã nhân viên do trigger staff_assign_code sinh. user_id để trống, nó
-    // được gắn khi người này tự đăng ký bằng đúng email trên.
-    const { error } = await supabase.from("staff").insert(payload);
+    // Mã nhân viên do trigger staff_assign_code sinh.
+    const { data: created, error } = await supabase
+      .from("staff")
+      .insert(payload)
+      .select("id")
+      .single();
+
     if (error) {
       const message = error.message.includes("staff_email")
         ? `Email ${email} đã có hồ sơ nhân viên.`
         : `Không thêm được: ${error.message}`;
       return { error: message, ok: false };
+    }
+
+    // Hồ sơ phải có trước, tài khoản tạo sau: trigger nối hai bên lại theo
+    // email đúng vào lúc tài khoản ra đời. Làm ngược thứ tự là không nối được.
+    if (password) {
+      const { error: authError, note } = await provisionAccount(
+        (created as { id: number }).id,
+        email,
+        password,
+      );
+      refresh();
+      if (authError) {
+        return {
+          error: `Đã lưu hồ sơ nhân viên, nhưng ${authError}`,
+          ok: false,
+        };
+      }
+      return { error: null, ok: true, note: note ?? null };
     }
   }
 
@@ -88,4 +202,47 @@ export async function toggleStaffActive(formData: FormData): Promise<void> {
   // đều trỏ tới hồ sơ này.
   await supabase.from("staff").update({ is_active: active }).eq("id", id);
   refresh();
+}
+
+/** Tạo tài khoản cho một hồ sơ đã có sẵn và đang ở trạng thái chờ đăng ký. */
+export async function createStaffAccount(
+  _prev: StaffFormState,
+  formData: FormData,
+): Promise<StaffFormState> {
+  await requirePermission("staff.create");
+  const supabase = await createClient();
+
+  const id = toNumber(formData.get("staff_id"));
+  if (!id) return { error: "Thiếu hồ sơ nhân viên.", ok: false };
+
+  const password = String(formData.get("password") ?? "");
+  if (password.length < MIN_PASSWORD) {
+    return { error: `Mật khẩu phải từ ${MIN_PASSWORD} ký tự trở lên.`, ok: false };
+  }
+
+  const { data: row, error } = await supabase
+    .from("staff")
+    .select("email, user_id")
+    .eq("id", id)
+    .single();
+
+  if (error || !row) return { error: "Không đọc được hồ sơ nhân viên.", ok: false };
+
+  const target = row as { email: string | null; user_id: string | null };
+  if (target.user_id) {
+    return { error: "Hồ sơ này đã có tài khoản rồi.", ok: false };
+  }
+  if (!target.email) {
+    return { error: "Hồ sơ chưa có email nên chưa tạo tài khoản được.", ok: false };
+  }
+
+  const { error: authError, note } = await provisionAccount(
+    id,
+    target.email.toLowerCase(),
+    password,
+  );
+
+  refresh();
+  if (authError) return { error: authError, ok: false };
+  return { error: null, ok: true, note: note ?? null };
 }

@@ -81,12 +81,14 @@ export default async function StaffPage() {
               {waiting.length} người chưa có tài khoản
             </p>
             <p className="mt-1 text-sm text-ink-soft">
-              Bảo họ vào{" "}
+              Bấm{" "}
+              <span className="font-medium text-ink">Tạo tài khoản</span> ở cột
+              Tài khoản để đặt mật khẩu cho họ, rồi nhắn mật khẩu đó cho người
+              ta. Hoặc để họ tự vào{" "}
               <span className="rounded bg-bg px-1.5 py-0.5 font-mono text-xs text-ink">
                 /dang-ky
               </span>{" "}
-              và đăng ký bằng đúng email đã khai ở đây. Hệ thống sẽ tự gắn tài
-              khoản vào hồ sơ, không cần ai cấp mật khẩu cho ai.
+              đăng ký bằng đúng email đã khai ở đây.
             </p>
           </div>
         </Card>
