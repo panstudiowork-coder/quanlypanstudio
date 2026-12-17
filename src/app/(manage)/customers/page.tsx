@@ -123,6 +123,7 @@ export default async function CustomersPage({
         }))}
         canCreate={can(me, "customers.create")}
         canEdit={can(me, "customers.edit")}
+        canDelete={can(me, "customers.delete")}
         emptyTitle={q ? `Không có khách nào khớp "${raw}"` : "Chưa có khách nào"}
         emptyDescription={
           q

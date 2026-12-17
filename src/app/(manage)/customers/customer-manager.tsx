@@ -3,8 +3,8 @@
 import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 import Link from "next/link";
-import { Plus, Pencil, X } from "lucide-react";
-import { saveCustomer, type CustomerFormState } from "./actions";
+import { Plus, Pencil, Trash2, X } from "lucide-react";
+import { saveCustomer, deleteCustomer, type CustomerFormState } from "./actions";
 import { formatMoney, formatDate } from "@/lib/format";
 import { Card, EmptyState } from "@/components/ui";
 
@@ -75,6 +75,49 @@ function Select({
   );
 }
 
+function DeleteCustomerButton({ id, name }: { id: number; name: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const [state, formAction] = useActionState(deleteCustomer, {
+    error: null as string | null,
+    ok: false,
+  });
+
+  if (!confirming) {
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        aria-label={`Xoá ${name}`}
+        className="rounded-lg p-1.5 text-ink-muted transition hover:bg-danger-soft hover:text-danger"
+      >
+        <Trash2 className="size-4" />
+      </button>
+    );
+  }
+
+  return (
+    <form action={formAction} className="flex items-center gap-1">
+      <input type="hidden" name="customer_id" value={id} />
+      {state.error && (
+        <span className="text-xs text-danger">{state.error}</span>
+      )}
+      <button
+        type="submit"
+        className="rounded-lg bg-danger px-2 py-1 text-xs font-medium text-white"
+      >
+        Xoá
+      </button>
+      <button
+        type="button"
+        onClick={() => setConfirming(false)}
+        className="rounded-lg border border-border px-2 py-1 text-xs text-ink-soft"
+      >
+        Huỷ
+      </button>
+    </form>
+  );
+}
+
 export function CustomerManager({
   customers,
   channels,
@@ -82,6 +125,7 @@ export function CustomerManager({
   referrers,
   canCreate,
   canEdit,
+  canDelete,
   emptyTitle,
   emptyDescription,
 }: {
@@ -91,6 +135,7 @@ export function CustomerManager({
   referrers: Option[];
   canCreate: boolean;
   canEdit: boolean;
+  canDelete: boolean;
   emptyTitle: string;
   emptyDescription: string;
 }) {
@@ -328,6 +373,9 @@ export function CustomerManager({
                         >
                           <Pencil className="size-4" />
                         </button>
+                      )}
+                      {canDelete && c.orderCount === 0 && (
+                        <DeleteCustomerButton id={c.id} name={c.full_name} />
                       )}
                     </div>
                   </td>

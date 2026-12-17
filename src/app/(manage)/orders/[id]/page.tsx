@@ -9,7 +9,7 @@ import { PaymentPanel, type PaymentRow } from "./payment-panel";
 import { StatusPanel } from "./status-panel";
 import { AlbumPanel, type AlbumRow } from "./album-panel";
 import { ReviewPanel, type ReviewRow } from "./review-panel";
-import { EditOrderButton } from "./edit-panel";
+import { EditOrderButton, DeleteOrderButton } from "./edit-panel";
 
 /** Supabase trả quan hệ 1-1 khi là object, khi là mảng một phần tử. */
 function one<T>(value: T | T[] | null): T | null {
@@ -53,7 +53,7 @@ export default async function OrderDetailPage({
        note, created_at, is_locked, status_id,
        shoot_at, select_at, edit_due_at, deliver_at,
        makeup_at, ceremony_at, wedding_outfit, wedding_note,
-       customer_id, category_id, campaign_id, channel_id, source_id,
+       customer_id, referrer_id, category_id, campaign_id, channel_id, source_id,
        customers!orders_customer_id_fkey ( code, full_name, phone, address ),
        referrer:customers!orders_referrer_id_fkey ( full_name ),
        order_statuses ( name, color ),
@@ -63,7 +63,7 @@ export default async function OrderDetailPage({
        campaigns ( name ),
        branches ( name ),
        order_items ( id, product_name_snapshot, qty, unit_price, discount, line_total, sort_order ),
-       order_assignments ( id, role_type, staff ( full_name, code ) )`,
+       order_assignments ( id, role_type, staff_id, staff ( id, full_name, code ) )`,
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -157,13 +157,14 @@ export default async function OrderDetailPage({
     : null;
 
   // Dữ liệu cho form chỉnh sửa
-  const [editCategories, editChannels, editSources, editCampaigns, editCustomers] =
+  const [editCategories, editChannels, editSources, editCampaigns, editCustomers, editStaffList] =
     await Promise.all([
       supabase.from("order_categories").select("id, name").eq("is_active", true).order("sort_order"),
       supabase.from("channels").select("id, name").eq("is_active", true).order("sort_order"),
       supabase.from("customer_sources").select("id, name").eq("is_active", true).order("sort_order"),
       supabase.from("campaigns").select("id, name").eq("is_active", true).order("name"),
       supabase.from("customers").select("id, full_name").order("full_name").limit(300),
+      supabase.from("staff_directory").select("id, full_name, code").eq("is_active", true).order("full_name"),
     ]);
 
   // Đơn đã khoá thì chỉ chủ studio sửa được, giống các phần khác của đơn.
@@ -228,15 +229,28 @@ export default async function OrderDetailPage({
               campaign_id: order.campaign_id ?? null,
               channel_id: order.channel_id ?? null,
               source_id: order.source_id ?? null,
+              referrer_id: order.referrer_id ?? null,
               wedding_outfit: order.wedding_outfit ?? null,
               wedding_note: order.wedding_note ?? null,
               note: order.note ?? null,
             }}
+            currentAssignments={
+              (order.order_assignments ?? []).map((a) => ({
+                role_type: a.role_type,
+                staff_id: (Array.isArray(a.staff) ? a.staff[0] : a.staff)?.id ?? 0,
+              })).filter((a) => a.staff_id > 0)
+            }
             categories={editCategories.data ?? []}
             channels={editChannels.data ?? []}
             sources={editSources.data ?? []}
             campaigns={editCampaigns.data ?? []}
             customers={editCustomers.data ?? []}
+            staffList={editStaffList.data ?? []}
+          />
+
+          <DeleteOrderButton
+            orderId={order.id}
+            canDelete={can(staff, "orders.delete") || staff.isOwner}
           />
 
           <Card title="Sản phẩm & dịch vụ">

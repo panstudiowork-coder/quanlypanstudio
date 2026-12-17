@@ -58,3 +58,44 @@ export async function saveCustomer(
   revalidatePath("/customers");
   return { error: null, ok: true };
 }
+
+// =====================================================================
+// Xoá khách hàng
+// =====================================================================
+
+export async function deleteCustomer(
+  _prev: CustomerFormState,
+  formData: FormData,
+): Promise<CustomerFormState> {
+  await requirePermission("customers.delete");
+  const supabase = await createClient();
+
+  const customerId = toNumber(formData.get("customer_id"));
+  if (!customerId) return { error: "Thiếu mã khách hàng.", ok: false };
+
+  // Kiểm tra xem khách có đơn hàng nào không — khoá ngoại ON DELETE RESTRICT
+  // sẽ chặn, nhưng chặn sớm thì thông báo dễ hiểu hơn.
+  const { count } = await supabase
+    .from("orders")
+    .select("id", { count: "exact", head: true })
+    .eq("customer_id", customerId);
+
+  if (count && count > 0) {
+    return {
+      error: `Khách này đang có ${count} đơn hàng. Phải xoá hết đơn hàng trước mới xoá được khách.`,
+      ok: false,
+    };
+  }
+
+  const { error } = await supabase
+    .from("customers")
+    .delete()
+    .eq("id", customerId);
+
+  if (error) {
+    return { error: `Không xoá được: ${error.message}`, ok: false };
+  }
+
+  revalidatePath("/customers");
+  return { error: null, ok: true };
+}

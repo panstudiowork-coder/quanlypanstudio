@@ -577,6 +577,10 @@ export async function updateOrderInfo(
   const newCustomerId = toNumber(formData.get("customer_id"));
   if (newCustomerId) payload.customer_id = newCustomerId;
 
+  // Người giới thiệu
+  const rawReferrer = formData.get("referrer_id");
+  if (rawReferrer !== null) payload.referrer_id = toNumber(rawReferrer);
+
   // Dịch vụ ngày cưới
   const wOutfit = formData.get("wedding_outfit");
   if (wOutfit !== null) payload.wedding_outfit = String(wOutfit).trim() || null;
@@ -611,5 +615,126 @@ export async function updateOrderInfo(
   revalidatePath(`/orders/${orderId}`);
   revalidatePath("/orders");
   revalidatePath("/calendar");
+  return { error: null, ok: true };
+}
+
+// =====================================================================
+// Xoá đơn hàng
+// =====================================================================
+
+export async function deleteOrder(
+  _prev: EditOrderState,
+  formData: FormData,
+): Promise<EditOrderState> {
+  const staff = await requirePermission("orders.delete");
+  const supabase = await createClient();
+
+  const orderId = toNumber(formData.get("order_id"));
+  if (!orderId) return { error: "Thiếu mã đơn hàng.", ok: false };
+
+  const { data: order } = await supabase
+    .from("orders")
+    .select("id, code, is_locked")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (!order) return { error: "Không tìm thấy đơn hàng.", ok: false };
+  if (order.is_locked && !staff.isOwner) {
+    return { error: "Đơn đã khoá. Liên hệ chủ studio để mở khoá trước.", ok: false };
+  }
+
+  // Các bảng con (order_items, order_assignments, order_payments, order_history,
+  // albums, order_reviews) đều có ON DELETE CASCADE nên sẽ bị xoá theo.
+  const { error } = await supabase.from("orders").delete().eq("id", order.id);
+
+  if (error) {
+    return { error: `Không xoá được đơn: ${error.message}`, ok: false };
+  }
+
+  revalidatePath("/orders");
+  revalidatePath("/");
+  revalidatePath("/calendar");
+  redirect("/orders");
+}
+
+// =====================================================================
+// Cập nhật phân công (xoá hết rồi thêm lại)
+// =====================================================================
+
+export async function updateOrderAssignments(
+  _prev: EditOrderState,
+  formData: FormData,
+): Promise<EditOrderState> {
+  const staff = await requirePermission("orders.edit");
+  const supabase = await createClient();
+
+  const orderId = toNumber(formData.get("order_id"));
+  if (!orderId) return { error: "Thiếu mã đơn hàng.", ok: false };
+
+  const { data: order } = await supabase
+    .from("orders")
+    .select("id, is_locked")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (!order) return { error: "Không tìm thấy đơn hàng.", ok: false };
+  if (order.is_locked && !staff.isOwner) {
+    return { error: "Đơn đã khoá.", ok: false };
+  }
+
+  type AssignmentInput = { role: string; staffId: number };
+  let assignments: AssignmentInput[];
+  try {
+    assignments = JSON.parse(
+      String(formData.get("assignments_json") ?? "[]"),
+    ) as AssignmentInput[];
+    assignments = assignments.filter(
+      (a) => typeof a.role === "string" && typeof a.staffId === "number",
+    );
+  } catch {
+    assignments = [];
+  }
+
+  // Xoá phân công cũ
+  await supabase.from("order_assignments").delete().eq("order_id", orderId);
+
+  if (assignments.length > 0) {
+    // Lấy hệ số cấp bậc
+    const { data: staffRows } = await supabase.rpc(
+      "staff_commission_multiplier",
+      { p_staff_ids: assignments.map((a) => a.staffId) },
+    );
+
+    type LevelMultiplier = { staff_id: number; multiplier: number | null };
+    const multiplier = new Map<number, number>();
+    (staffRows as LevelMultiplier[] | null)?.forEach((row) => {
+      multiplier.set(row.staff_id, row.multiplier ?? 1);
+    });
+
+    const { error: assignError } = await supabase
+      .from("order_assignments")
+      .insert(
+        assignments.map((a) => ({
+          order_id: orderId,
+          staff_id: a.staffId,
+          role_type: a.role,
+          level_multiplier_snapshot: multiplier.get(a.staffId) ?? 1,
+        })),
+      );
+
+    if (assignError) {
+      return { error: `Không lưu được phân công: ${assignError.message}`, ok: false };
+    }
+  }
+
+  await writeHistory(supabase, {
+    orderId,
+    action: "update",
+    entity: "assignment",
+    description: `Cập nhật phân công: ${assignments.length} người`,
+    actorId: staff.id,
+  });
+
+  revalidatePath(`/orders/${orderId}`);
   return { error: null, ok: true };
 }
