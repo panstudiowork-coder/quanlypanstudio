@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requirePermission, requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { localInputToIso } from "@/lib/format";
 
 /**
  * Ghi vết thao tác. Cột action là enum chỉ nhận create/update/delete, còn
@@ -49,12 +50,13 @@ function toNumber(value: FormDataEntryValue | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** datetime-local không kèm múi giờ, trình duyệt hiểu là giờ địa phương. */
+/**
+ * Ô datetime-local gửi lên "2026-12-20T16:00" không kèm múi giờ. Người dùng gõ
+ * theo giờ Việt Nam, còn máy chủ chạy UTC, nên phải đổi qua localInputToIso
+ * chứ không đưa thẳng cho `new Date()` — xem chú thích trong lib/format.
+ */
 function toTimestamp(value: FormDataEntryValue | null): string | null {
-  const s = String(value ?? "").trim();
-  if (s === "") return null;
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return localInputToIso(String(value ?? ""));
 }
 
 export async function createOrder(
@@ -162,6 +164,10 @@ export async function createOrder(
       select_at: toTimestamp(formData.get("select_at")),
       edit_due_at: toTimestamp(formData.get("edit_due_at")),
       deliver_at: toTimestamp(formData.get("deliver_at")),
+      makeup_at: toTimestamp(formData.get("makeup_at")),
+      ceremony_at: toTimestamp(formData.get("ceremony_at")),
+      wedding_outfit: String(formData.get("wedding_outfit") ?? "").trim() || null,
+      wedding_note: String(formData.get("wedding_note") ?? "").trim() || null,
       note: String(formData.get("note") ?? "").trim() || null,
       created_by: staff.id,
     })
@@ -198,9 +204,18 @@ export async function createOrder(
   }
 
   // --- Phần 6: phân công, kèm snapshot hệ số cấp bậc ---
-  const assignments = (["consult", "shoot", "edit"] as const)
-    .map((role) => ({ role, staffId: toNumber(formData.get(`staff_${role}`)) }))
-    .filter((a): a is { role: typeof a.role; staffId: number } => a.staffId !== null);
+  type AssignmentInput = { role: string; staffId: number };
+  let assignments: AssignmentInput[];
+  try {
+    const raw = JSON.parse(
+      String(formData.get("assignments_json") ?? "[]"),
+    ) as AssignmentInput[];
+    assignments = raw.filter(
+      (a) => typeof a.role === "string" && typeof a.staffId === "number",
+    );
+  } catch {
+    assignments = [];
+  }
 
   if (assignments.length > 0) {
     // Qua hàm riêng chứ không đọc thẳng bảng staff: người tạo đơn thường
@@ -510,4 +525,91 @@ export async function toggleOrderLock(
   revalidatePath(`/orders/${orderId}`);
   revalidatePath("/orders");
   return { error: null };
+}
+
+// =====================================================================
+// Chỉnh sửa thông tin đơn (khách hàng, lịch hẹn, phân loại, dịch vụ cưới)
+// =====================================================================
+
+export type EditOrderState = { error: string | null; ok: boolean };
+
+export async function updateOrderInfo(
+  _prev: EditOrderState,
+  formData: FormData,
+): Promise<EditOrderState> {
+  const staff = await requirePermission("orders.edit");
+  const supabase = await createClient();
+
+  const orderId = toNumber(formData.get("order_id"));
+  if (!orderId) return { error: "Thiếu mã đơn hàng.", ok: false };
+
+  const { data: order } = await supabase
+    .from("orders")
+    .select("id, is_locked")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (!order) return { error: "Không tìm thấy đơn hàng.", ok: false };
+  if (order.is_locked && !staff.isOwner) {
+    return { error: "Đơn đã khoá. Liên hệ chủ studio để mở khoá.", ok: false };
+  }
+
+  const payload: Record<string, unknown> = {};
+
+  // Lịch hẹn
+  for (const col of [
+    "shoot_at", "select_at", "edit_due_at", "deliver_at",
+    "makeup_at", "ceremony_at",
+  ]) {
+    const raw = formData.get(col);
+    if (raw !== null) payload[col] = toTimestamp(raw);
+  }
+
+  // Phân loại
+  for (const col of [
+    "category_id", "campaign_id", "channel_id", "source_id",
+  ]) {
+    const raw = formData.get(col);
+    if (raw !== null) payload[col] = toNumber(raw);
+  }
+
+  // Khách hàng: chỉ cho đổi khi gửi trường
+  const newCustomerId = toNumber(formData.get("customer_id"));
+  if (newCustomerId) payload.customer_id = newCustomerId;
+
+  // Dịch vụ ngày cưới
+  const wOutfit = formData.get("wedding_outfit");
+  if (wOutfit !== null) payload.wedding_outfit = String(wOutfit).trim() || null;
+  const wNote = formData.get("wedding_note");
+  if (wNote !== null) payload.wedding_note = String(wNote).trim() || null;
+
+  // Ghi chú
+  const note = formData.get("note");
+  if (note !== null) payload.note = String(note).trim() || null;
+
+  if (Object.keys(payload).length === 0) {
+    return { error: null, ok: true };
+  }
+
+  const { error } = await supabase
+    .from("orders")
+    .update(payload)
+    .eq("id", orderId);
+
+  if (error) {
+    return { error: `Không cập nhật được: ${error.message}`, ok: false };
+  }
+
+  await writeHistory(supabase, {
+    orderId,
+    action: "update",
+    entity: "order",
+    description: `Sửa thông tin đơn: ${Object.keys(payload).join(", ")}`,
+    actorId: staff.id,
+  });
+
+  revalidatePath(`/orders/${orderId}`);
+  revalidatePath("/orders");
+  revalidatePath("/calendar");
+  return { error: null, ok: true };
 }

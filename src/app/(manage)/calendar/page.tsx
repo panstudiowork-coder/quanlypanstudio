@@ -42,6 +42,11 @@ export default async function CalendarPage({
   const params = await searchParams;
 
   const todayKey = dateKey(new Date());
+  const kindParam =
+    typeof params?.kind === "string" && params.kind in KIND_STYLE
+      ? params.kind
+      : null;
+
   const monthParam =
     typeof params?.m === "string" && /^\d{4}-\d{2}$/.test(params.m)
       ? params.m
@@ -63,7 +68,10 @@ export default async function CalendarPage({
     .order("starts_at");
 
   if (error) console.error("Không đọc được lịch:", error);
-  const events = (data ?? []) as CalendarEvent[];
+  const allEvents = (data ?? []) as CalendarEvent[];
+  const events = kindParam
+    ? allEvents.filter((e) => e.kind === kindParam)
+    : allEvents;
 
   const byDay = new Map<string, CalendarEvent[]>();
   events.forEach((e) => {
@@ -127,13 +135,36 @@ export default async function CalendarPage({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {Object.entries(KIND_STYLE).map(([kind, style]) => (
-            <span key={kind} className="flex items-center gap-1.5 text-xs text-ink-soft">
-              <span className={`size-2 rounded-full ${style.dot}`} />
-              {style.label}
-            </span>
-          ))}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Link
+            href={`/calendar?m=${monthParam}${selectedDay ? `&d=${selectedDay}` : ""}`}
+            aria-current={!kindParam ? "page" : undefined}
+            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+              !kindParam
+                ? "bg-brand text-white"
+                : "border border-border text-ink-soft hover:text-ink"
+            }`}
+          >
+            Tất cả
+          </Link>
+          {Object.entries(KIND_STYLE).map(([kind, style]) => {
+            const isActive = kindParam === kind;
+            return (
+              <Link
+                key={kind}
+                href={`/calendar?m=${monthParam}&kind=${kind}${selectedDay ? `&d=${selectedDay}` : ""}`}
+                aria-current={isActive ? "page" : undefined}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                  isActive
+                    ? style.chip
+                    : "border border-border text-ink-soft hover:text-ink"
+                }`}
+              >
+                <span className={`size-2 rounded-full ${style.dot}`} />
+                {style.label}
+              </Link>
+            );
+          })}
         </div>
       </div>
 

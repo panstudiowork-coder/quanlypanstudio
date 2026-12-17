@@ -53,6 +53,119 @@ function Section({
   );
 }
 
+const ROLE_OPTIONS = [
+  { role: "consult", label: "Tư vấn" },
+  { role: "shoot", label: "Thợ chụp" },
+  { role: "camera", label: "Thợ quay phim" },
+  { role: "edit", label: "Chỉnh sửa" },
+  { role: "support", label: "Hỗ trợ" },
+  { role: "makeup", label: "Trang điểm" },
+];
+
+type Assignment = { key: number; role: string; staffId: number | null };
+
+function StaffAssignments({ staffList }: { staffList: StaffOption[] }) {
+  const [assignments, setAssignments] = useState<Assignment[]>([
+    { key: 1, role: "consult", staffId: null },
+    { key: 2, role: "shoot", staffId: null },
+    { key: 3, role: "edit", staffId: null },
+  ]);
+
+  return (
+    <div className="space-y-3">
+      <input
+        type="hidden"
+        name="assignments_json"
+        value={JSON.stringify(
+          assignments
+            .filter((a) => a.staffId !== null)
+            .map(({ role, staffId }) => ({ role, staffId })),
+        )}
+      />
+      {assignments.map((a, idx) => (
+        <div
+          key={a.key}
+          className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-bg p-3"
+        >
+          <div className="w-40">
+            <label className={LABEL}>Vai trò</label>
+            <select
+              className={INPUT}
+              value={a.role}
+              onChange={(e) =>
+                setAssignments((prev) =>
+                  prev.map((x) =>
+                    x.key === a.key ? { ...x, role: e.target.value } : x,
+                  ),
+                )
+              }
+            >
+              {ROLE_OPTIONS.map((r) => (
+                <option key={r.role} value={r.role}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-0 flex-1">
+            <label className={LABEL}>Nhân viên</label>
+            <select
+              className={INPUT}
+              value={a.staffId ?? ""}
+              onChange={(e) =>
+                setAssignments((prev) =>
+                  prev.map((x) =>
+                    x.key === a.key
+                      ? { ...x, staffId: e.target.value ? Number(e.target.value) : null }
+                      : x,
+                  ),
+                )
+              }
+            >
+              <option value="">— Chưa phân công —</option>
+              {staffList.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.full_name} ({s.code})
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setAssignments((prev) =>
+                prev.length === 1 ? prev : prev.filter((x) => x.key !== a.key),
+              )
+            }
+            disabled={assignments.length === 1}
+            aria-label={`Xoá dòng ${idx + 1}`}
+            className="rounded-lg border border-border p-2 text-ink-muted transition hover:border-danger/40 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="size-4" />
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() =>
+          setAssignments((prev) => [
+            ...prev,
+            {
+              key: Math.max(0, ...prev.map((a) => a.key)) + 1,
+              role: "shoot",
+              staffId: null,
+            },
+          ])
+        }
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3.5 py-2 text-sm font-medium text-ink-soft transition hover:bg-bg hover:text-ink"
+      >
+        <Plus className="size-4" />
+        Thêm nhân viên
+      </button>
+    </div>
+  );
+}
+
 function SubmitButton() {
   const { pending } = useFormStatus();
   return (
@@ -488,6 +601,8 @@ export function OrderForm({
             { name: "select_at", label: "Ngày chọn ảnh" },
             { name: "edit_due_at", label: "Hạn chỉnh sửa" },
             { name: "deliver_at", label: "Ngày giao ảnh" },
+            { name: "makeup_at", label: "Giờ makeup" },
+            { name: "ceremony_at", label: "Giờ ăn hỏi" },
           ].map((field) => (
             <div key={field.name}>
               <label htmlFor={field.name} className={LABEL}>
@@ -502,34 +617,40 @@ export function OrderForm({
             </div>
           ))}
         </div>
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="wedding_outfit" className={LABEL}>
+              Dịch vụ ngày cưới (váy, áo dài, vest, đồ bê tráp…)
+            </label>
+            <textarea
+              id="wedding_outfit"
+              name="wedding_outfit"
+              rows={2}
+              className={INPUT}
+              placeholder="VD: 1 váy cưới, 2 áo dài, 1 vest, 2 bộ đồ bê tráp"
+            />
+          </div>
+          <div>
+            <label htmlFor="wedding_note" className={LABEL}>
+              Ghi chú ngày cưới
+            </label>
+            <textarea
+              id="wedding_note"
+              name="wedding_note"
+              rows={2}
+              className={INPUT}
+            />
+          </div>
+        </div>
       </Section>
 
       <Section
         step={6}
         title="Nhân viên phụ trách"
-        description="Hệ số cấp bậc được lưu lại tại thời điểm tạo đơn, về sau đổi cấp bậc không ảnh hưởng đơn cũ"
+        description="Thêm nhiều người cho mỗi vai trò. Hệ số cấp bậc lưu tại thời điểm tạo đơn."
       >
-        <div className="grid gap-4 sm:grid-cols-3">
-          {[
-            { name: "staff_consult", label: "Tư vấn" },
-            { name: "staff_shoot", label: "Chụp" },
-            { name: "staff_edit", label: "Chỉnh sửa" },
-          ].map((field) => (
-            <div key={field.name}>
-              <label htmlFor={field.name} className={LABEL}>
-                {field.label}
-              </label>
-              <select id={field.name} name={field.name} className={INPUT}>
-                <option value="">— Chưa phân công —</option>
-                {staffList.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.full_name} ({s.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
-        </div>
+        <StaffAssignments staffList={staffList} />
 
         <div className="mt-4">
           <label htmlFor="note" className={LABEL}>

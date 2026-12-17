@@ -9,6 +9,7 @@ import { PaymentPanel, type PaymentRow } from "./payment-panel";
 import { StatusPanel } from "./status-panel";
 import { AlbumPanel, type AlbumRow } from "./album-panel";
 import { ReviewPanel, type ReviewRow } from "./review-panel";
+import { EditOrderButton } from "./edit-panel";
 
 /** Supabase trả quan hệ 1-1 khi là object, khi là mảng một phần tử. */
 function one<T>(value: T | T[] | null): T | null {
@@ -18,8 +19,11 @@ function one<T>(value: T | T[] | null): T | null {
 
 const ROLE_LABEL: Record<string, string> = {
   consult: "Tư vấn",
-  shoot: "Chụp",
+  shoot: "Thợ chụp",
+  camera: "Thợ quay phim",
   edit: "Chỉnh sửa",
+  support: "Hỗ trợ",
+  makeup: "Trang điểm",
 };
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
@@ -48,6 +52,8 @@ export default async function OrderDetailPage({
       `id, code, total_amount, discount_amount, paid_amount, remaining_amount,
        note, created_at, is_locked, status_id,
        shoot_at, select_at, edit_due_at, deliver_at,
+       makeup_at, ceremony_at, wedding_outfit, wedding_note,
+       customer_id, category_id, campaign_id, channel_id, source_id,
        customers!orders_customer_id_fkey ( code, full_name, phone, address ),
        referrer:customers!orders_referrer_id_fkey ( full_name ),
        order_statuses ( name, color ),
@@ -150,6 +156,16 @@ export default async function OrderDetailPage({
     ? { rating: raw.rating, comment: raw.comment, reviewedOn: raw.reviewed_on }
     : null;
 
+  // Dữ liệu cho form chỉnh sửa
+  const [editCategories, editChannels, editSources, editCampaigns, editCustomers] =
+    await Promise.all([
+      supabase.from("order_categories").select("id, name").eq("is_active", true).order("sort_order"),
+      supabase.from("channels").select("id, name").eq("is_active", true).order("sort_order"),
+      supabase.from("customer_sources").select("id, name").eq("is_active", true).order("sort_order"),
+      supabase.from("campaigns").select("id, name").eq("is_active", true).order("name"),
+      supabase.from("customers").select("id, full_name").order("full_name").limit(300),
+    ]);
+
   // Đơn đã khoá thì chỉ chủ studio sửa được, giống các phần khác của đơn.
   const canWriteOrder = order.is_locked ? staff.isOwner : can(staff, "orders.edit");
 
@@ -195,6 +211,32 @@ export default async function OrderDetailPage({
             canChangeStatus={can(staff, "orders.status")}
             // Khoá thì ai sửa được đơn cũng làm được, mở khoá chỉ chủ studio.
             canLock={canWriteOrder}
+          />
+
+          <EditOrderButton
+            orderId={order.id}
+            canEdit={canWriteOrder}
+            currentValues={{
+              customer_id: order.customer_id ?? null,
+              shoot_at: order.shoot_at ?? null,
+              select_at: order.select_at ?? null,
+              edit_due_at: order.edit_due_at ?? null,
+              deliver_at: order.deliver_at ?? null,
+              makeup_at: order.makeup_at ?? null,
+              ceremony_at: order.ceremony_at ?? null,
+              category_id: order.category_id ?? null,
+              campaign_id: order.campaign_id ?? null,
+              channel_id: order.channel_id ?? null,
+              source_id: order.source_id ?? null,
+              wedding_outfit: order.wedding_outfit ?? null,
+              wedding_note: order.wedding_note ?? null,
+              note: order.note ?? null,
+            }}
+            categories={editCategories.data ?? []}
+            channels={editChannels.data ?? []}
+            sources={editSources.data ?? []}
+            campaigns={editCampaigns.data ?? []}
+            customers={editCustomers.data ?? []}
           />
 
           <Card title="Sản phẩm & dịch vụ">
@@ -317,6 +359,15 @@ export default async function OrderDetailPage({
               <Field label="Ngày chọn ảnh" value={formatDateTime(order.select_at)} />
               <Field label="Hạn chỉnh sửa" value={formatDateTime(order.edit_due_at)} />
               <Field label="Ngày giao ảnh" value={formatDateTime(order.deliver_at)} />
+              <Field label="Giờ makeup" value={formatDateTime(order.makeup_at)} />
+              <Field label="Giờ ăn hỏi" value={formatDateTime(order.ceremony_at)} />
+            </dl>
+          </Card>
+
+          <Card title="Dịch vụ ngày cưới">
+            <dl className="space-y-3 px-5 py-4">
+              <Field label="Váy, áo dài, vest, đồ bê tráp" value={order.wedding_outfit} />
+              <Field label="Ghi chú ngày cưới" value={order.wedding_note} />
             </dl>
           </Card>
 

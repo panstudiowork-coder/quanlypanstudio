@@ -1,6 +1,6 @@
 import { requireStaff, can } from "@/lib/auth";
 import { NAV } from "@/lib/nav";
-import { Sidebar } from "@/components/sidebar";
+import { Sidebar, MobileNav } from "@/components/sidebar";
 import { signOut } from "@/app/login/actions";
 
 export default async function ManageLayout({
@@ -22,7 +22,8 @@ export default async function ManageLayout({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-5">
-          <div className="min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <MobileNav allowed={allowed} />
             <p className="truncate text-sm font-semibold text-ink">
               {staff.branchName ?? "Studio"}
             </p>
