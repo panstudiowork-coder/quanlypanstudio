@@ -225,6 +225,13 @@ export const PERMISSION_GROUPS: { title: string; items: [string, string][] }[] =
     ],
   },
   {
+    title: "Báo cáo tài chính",
+    items: [
+      ["finance.view", "Xem báo cáo tài chính"],
+      ["finance.edit", "Nhập và sửa số liệu tài chính"],
+    ],
+  },
+  {
     title: "Khác",
     items: [["campaigns.edit", "Quản lý chiến dịch quảng cáo"]],
   },
