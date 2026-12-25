@@ -72,6 +72,12 @@ export const LOOKUPS = {
     active: false,
     extra: "group",
   },
+  order_statuses: {
+    label: "Trạng thái đơn",
+    hint: "Các bước xử lý đơn: mới tiếp nhận, đã cọc, chờ chụp…",
+    sort: true,
+    active: true,
+  },
 } as const satisfies Record<string, LookupSpec>;
 
 export type LookupTable = keyof typeof LOOKUPS;
@@ -109,6 +115,7 @@ export const LOOKUP_USAGE: Record<
     { table: "expenses", column: "group_id", label: "khoản chi" },
   ],
   expense_categories: [{ table: "expenses", column: "category_id", label: "khoản chi" }],
+  order_statuses: [{ table: "orders", column: "status_id", label: "đơn" }],
 };
 
 /** Nhóm quyền để bày thành bảng cho dễ đọc, kèm tên tiếng Việt. */

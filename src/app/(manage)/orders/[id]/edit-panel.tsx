@@ -7,12 +7,24 @@ import {
   updateOrderInfo,
   deleteOrder,
   updateOrderAssignments,
+  updateOrderItems,
   type EditOrderState,
 } from "../actions";
-import { isoToLocalInput } from "@/lib/format";
+import { isoToLocalInput, formatMoney } from "@/lib/format";
 
 type Option = { id: number; name: string };
 type StaffOption = { id: number; code: string; full_name: string };
+type ProductOption = { id: number; code: string; name: string; price: number };
+
+type ItemLine = {
+  key: number;
+  id: number | null;
+  productId: number | null;
+  name: string;
+  qty: number;
+  unitPrice: number;
+  discount: number;
+};
 
 const INPUT =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-ink outline-none transition placeholder:text-ink-muted focus:border-brand focus:ring-2 focus:ring-brand/20";
@@ -399,6 +411,259 @@ export function EditOrderButton({
             rows={2}
             className={INPUT}
             defaultValue={currentValues.note ?? ""}
+          />
+        </div>
+      </div>
+
+      <div className="mt-5 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => setEditing(false)}
+          className="rounded-lg border border-border px-4 py-2 text-sm text-ink-soft transition hover:bg-bg hover:text-ink"
+        >
+          Huỷ
+        </button>
+        <SubmitBtn />
+      </div>
+    </form>
+  );
+}
+
+/* ================================================================== */
+/* Chỉnh sửa sản phẩm & giảm giá đơn                                 */
+/* ================================================================== */
+
+function ItemsEditor({
+  initial,
+  products,
+}: {
+  initial: ItemLine[];
+  products: ProductOption[];
+}) {
+  const [rows, setRows] = useState<ItemLine[]>(() =>
+    initial.length > 0
+      ? initial
+      : [{ key: 1, id: null, productId: null, name: "", qty: 1, unitPrice: 0, discount: 0 }],
+  );
+
+  const updateRow = (key: number, patch: Partial<ItemLine>) =>
+    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+
+  const total = rows.reduce((s, r) => s + r.qty * r.unitPrice - r.discount, 0);
+
+  return (
+    <div className="space-y-2">
+      <input
+        type="hidden"
+        name="items_json"
+        value={JSON.stringify(
+          rows
+            .filter((r) => r.name.trim())
+            .map(({ id, productId, name, qty, unitPrice, discount }) => ({
+              id, productId, name, qty, unitPrice, discount,
+            })),
+        )}
+      />
+      {rows.map((row, idx) => (
+        <div key={row.key} className="grid grid-cols-12 items-end gap-2">
+          <div className="col-span-5">
+            {idx === 0 && <span className={LABEL}>Nội dung</span>}
+            <input
+              className={INPUT}
+              placeholder="Tên sản phẩm / dịch vụ"
+              value={row.name}
+              onChange={(e) => updateRow(row.key, { name: e.target.value })}
+              list={`products-${row.key}`}
+            />
+            <datalist id={`products-${row.key}`}>
+              {products.map((p) => (
+                <option key={p.id} value={p.name}>
+                  {p.code} — {formatMoney(p.price)}
+                </option>
+              ))}
+            </datalist>
+          </div>
+          <div className="col-span-1">
+            {idx === 0 && <span className={LABEL}>SL</span>}
+            <input
+              type="number"
+              min={1}
+              className={INPUT}
+              value={row.qty}
+              onChange={(e) => updateRow(row.key, { qty: Number(e.target.value) || 1 })}
+            />
+          </div>
+          <div className="col-span-2">
+            {idx === 0 && <span className={LABEL}>Đơn giá</span>}
+            <input
+              type="number"
+              min={0}
+              className={INPUT}
+              value={row.unitPrice}
+              onChange={(e) => updateRow(row.key, { unitPrice: Number(e.target.value) || 0 })}
+            />
+          </div>
+          <div className="col-span-2">
+            {idx === 0 && <span className={LABEL}>Chiết khấu</span>}
+            <input
+              type="number"
+              min={0}
+              className={INPUT}
+              value={row.discount}
+              onChange={(e) => updateRow(row.key, { discount: Number(e.target.value) || 0 })}
+            />
+          </div>
+          <div className="col-span-1">
+            {idx === 0 && <span className={LABEL}>Thành tiền</span>}
+            <div className="px-1 py-2 text-right text-sm font-medium text-ink">
+              {formatMoney(row.qty * row.unitPrice - row.discount)}
+            </div>
+          </div>
+          <div className="col-span-1">
+            {idx === 0 && <span className={LABEL}>&nbsp;</span>}
+            <button
+              type="button"
+              onClick={() =>
+                setRows((prev) =>
+                  prev.length === 1 ? prev : prev.filter((r) => r.key !== row.key),
+                )
+              }
+              disabled={rows.length === 1}
+              className="rounded-lg border border-border p-2 text-ink-muted transition hover:border-danger/40 hover:text-danger disabled:opacity-40"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      ))}
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() =>
+            setRows((prev) => [
+              ...prev,
+              {
+                key: Math.max(0, ...prev.map((r) => r.key)) + 1,
+                id: null,
+                productId: null,
+                name: "",
+                qty: 1,
+                unitPrice: 0,
+                discount: 0,
+              },
+            ])
+          }
+          className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+        >
+          <Plus className="size-3" />
+          Thêm dòng
+        </button>
+        <span className="text-sm font-semibold text-ink">
+          Tổng: {formatMoney(total)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function EditOrderItemsButton({
+  orderId,
+  canEdit,
+  currentItems,
+  currentDiscountAmount,
+  products,
+}: {
+  orderId: number;
+  canEdit: boolean;
+  currentItems: {
+    id: number;
+    product_id: number | null;
+    product_name_snapshot: string;
+    qty: number;
+    unit_price: number;
+    discount: number;
+    sort_order: number;
+  }[];
+  currentDiscountAmount: number;
+  products: ProductOption[];
+}) {
+  const [editing, setEditing] = useState(false);
+  const [state, formAction] = useActionState<EditOrderState, FormData>(
+    async (prev, fd) => {
+      const result = await updateOrderItems(prev, fd);
+      if (result.ok) setEditing(false);
+      return result;
+    },
+    { error: null, ok: false },
+  );
+
+  if (!canEdit) return null;
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-ink-soft transition hover:bg-bg hover:text-ink"
+      >
+        <Pencil className="size-3.5" />
+        Sửa sản phẩm & giá
+      </button>
+    );
+  }
+
+  const initialItems: ItemLine[] = [...currentItems]
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((it, i) => ({
+      key: i + 1,
+      id: it.id,
+      productId: it.product_id,
+      name: it.product_name_snapshot,
+      qty: it.qty,
+      unitPrice: it.unit_price,
+      discount: it.discount,
+    }));
+
+  return (
+    <form
+      action={formAction}
+      className="rounded-card border border-brand/30 bg-surface p-5 shadow-sm"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-ink">Chỉnh sửa sản phẩm & giá</h3>
+        <button
+          type="button"
+          onClick={() => setEditing(false)}
+          className="rounded-lg border border-border p-1.5 text-ink-muted hover:bg-bg hover:text-ink"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+
+      {state.error && (
+        <div className="mb-3 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+          {state.error}
+        </div>
+      )}
+
+      <input type="hidden" name="order_id" value={orderId} />
+
+      <div className="space-y-5">
+        <fieldset>
+          <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            Sản phẩm & dịch vụ
+          </legend>
+          <ItemsEditor initial={initialItems} products={products} />
+        </fieldset>
+
+        <div className="max-w-xs">
+          <label className={LABEL}>Giảm giá đơn hàng</label>
+          <input
+            type="number"
+            name="discount_amount"
+            min={0}
+            className={INPUT}
+            defaultValue={currentDiscountAmount}
           />
         </div>
       </div>

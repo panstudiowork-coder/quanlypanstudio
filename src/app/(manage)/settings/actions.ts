@@ -50,6 +50,19 @@ export async function saveLookup(
     payload.description = String(formData.get("description") ?? "").trim() || null;
   }
 
+  // order_statuses cần code (NOT NULL UNIQUE) khi tạo mới
+  if (table === "order_statuses" && !formData.get("id")) {
+    payload.code = name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "")
+      || `status_${Date.now()}`;
+  }
+
   const supabase = await createClient();
   const rawId = String(formData.get("id") ?? "");
   const { error } = rawId
@@ -59,6 +72,7 @@ export async function saveLookup(
   if (error) return { error: friendly(error.message, error.code), ok: false };
 
   revalidatePath("/settings");
+  revalidatePath("/orders");
   return { error: null, ok: true };
 }
 

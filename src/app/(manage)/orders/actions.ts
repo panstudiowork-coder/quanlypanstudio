@@ -619,6 +619,142 @@ export async function updateOrderInfo(
 }
 
 // =====================================================================
+// Chỉnh sửa sản phẩm & giảm giá đơn
+// =====================================================================
+
+type OrderItemInput = {
+  id: number | null;
+  name: string;
+  qty: number;
+  unitPrice: number;
+  discount: number;
+  productId: number | null;
+};
+
+export async function updateOrderItems(
+  _prev: EditOrderState,
+  formData: FormData,
+): Promise<EditOrderState> {
+  const staff = await requirePermission("orders.edit");
+  const supabase = await createClient();
+
+  const orderId = toNumber(formData.get("order_id"));
+  if (!orderId) return { error: "Thiếu mã đơn hàng.", ok: false };
+
+  const { data: order } = await supabase
+    .from("orders")
+    .select("id, is_locked")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (!order) return { error: "Không tìm thấy đơn hàng.", ok: false };
+  if (order.is_locked && !staff.isOwner) {
+    return { error: "Đơn đã khoá. Liên hệ chủ studio để mở khoá.", ok: false };
+  }
+
+  // Cập nhật giảm giá đơn
+  const discountAmount = toNumber(formData.get("discount_amount"));
+  if (discountAmount !== null && discountAmount < 0) {
+    return { error: "Giảm giá đơn không được âm.", ok: false };
+  }
+
+  let items: OrderItemInput[];
+  try {
+    items = JSON.parse(String(formData.get("items_json") ?? "[]")) as OrderItemInput[];
+  } catch {
+    return { error: "Danh sách sản phẩm không đọc được.", ok: false };
+  }
+
+  items = items.filter((it) => it.name?.trim());
+  if (items.length === 0) {
+    return { error: "Đơn hàng phải có ít nhất một sản phẩm hoặc dịch vụ.", ok: false };
+  }
+
+  for (const it of items) {
+    if (!(it.qty > 0)) return { error: `"${it.name}": số lượng phải lớn hơn 0.`, ok: false };
+    if (it.unitPrice < 0) return { error: `"${it.name}": đơn giá không được âm.`, ok: false };
+    if (it.discount < 0) return { error: `"${it.name}": chiết khấu không được âm.`, ok: false };
+    if (it.discount > it.qty * it.unitPrice) {
+      return { error: `"${it.name}": chiết khấu vượt quá thành tiền.`, ok: false };
+    }
+  }
+
+  // Lấy tỷ lệ hoa hồng & VAT từ DB
+  const productIds = items
+    .map((it) => it.productId)
+    .filter((id): id is number => typeof id === "number");
+
+  const productRates = new Map<
+    number,
+    { code: string; commission_rate: number; vat_rate: number }
+  >();
+
+  if (productIds.length > 0) {
+    const { data: products } = await supabase
+      .from("products")
+      .select("id, code, commission_rate, vat_rate")
+      .in("id", productIds);
+    products?.forEach((p) =>
+      productRates.set(p.id, {
+        code: p.code,
+        commission_rate: p.commission_rate,
+        vat_rate: p.vat_rate,
+      }),
+    );
+  }
+
+  // Xoá dòng cũ, thêm lại dòng mới
+  await supabase.from("order_items").delete().eq("order_id", orderId);
+
+  const { error: itemsError } = await supabase.from("order_items").insert(
+    items.map((it, i) => {
+      const rate = it.productId ? productRates.get(it.productId) : undefined;
+      return {
+        order_id: orderId,
+        product_id: it.productId,
+        product_code_snapshot: rate?.code ?? null,
+        product_name_snapshot: it.name.trim(),
+        qty: it.qty,
+        unit_price: it.unitPrice,
+        discount: it.discount,
+        commission_rate_snapshot: rate?.commission_rate ?? 0,
+        vat_rate_snapshot: rate?.vat_rate ?? 0,
+        sort_order: i,
+      };
+    }),
+  );
+
+  if (itemsError) {
+    return { error: `Không lưu được sản phẩm: ${itemsError.message}`, ok: false };
+  }
+
+  // Cập nhật giảm giá đơn nếu có thay đổi
+  if (discountAmount !== null) {
+    const { error: discountError } = await supabase
+      .from("orders")
+      .update({ discount_amount: discountAmount })
+      .eq("id", orderId);
+
+    if (discountError) {
+      return { error: `Không cập nhật giảm giá: ${discountError.message}`, ok: false };
+    }
+  }
+
+  await writeHistory(supabase, {
+    orderId,
+    action: "update",
+    entity: "order_item",
+    description: `Cập nhật ${items.length} dòng sản phẩm${discountAmount !== null ? `, giảm giá đơn: ${discountAmount.toLocaleString("vi-VN")}đ` : ""}`,
+    actorId: staff.id,
+  });
+
+  revalidatePath(`/orders/${orderId}`);
+  revalidatePath("/orders");
+  revalidatePath("/");
+  return { error: null, ok: true };
+}
+
+// =====================================================================
 // Xoá đơn hàng
 // =====================================================================
 

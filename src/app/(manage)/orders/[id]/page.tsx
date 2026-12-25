@@ -9,7 +9,7 @@ import { PaymentPanel, type PaymentRow } from "./payment-panel";
 import { StatusPanel } from "./status-panel";
 import { AlbumPanel, type AlbumRow } from "./album-panel";
 import { ReviewPanel, type ReviewRow } from "./review-panel";
-import { EditOrderButton, DeleteOrderButton } from "./edit-panel";
+import { EditOrderButton, EditOrderItemsButton, DeleteOrderButton } from "./edit-panel";
 
 /** Supabase trả quan hệ 1-1 khi là object, khi là mảng một phần tử. */
 function one<T>(value: T | T[] | null): T | null {
@@ -157,7 +157,7 @@ export default async function OrderDetailPage({
     : null;
 
   // Dữ liệu cho form chỉnh sửa
-  const [editCategories, editChannels, editSources, editCampaigns, editCustomers, editStaffList] =
+  const [editCategories, editChannels, editSources, editCampaigns, editCustomers, editStaffList, editProducts] =
     await Promise.all([
       supabase.from("order_categories").select("id, name").eq("is_active", true).order("sort_order"),
       supabase.from("channels").select("id, name").eq("is_active", true).order("sort_order"),
@@ -165,6 +165,7 @@ export default async function OrderDetailPage({
       supabase.from("campaigns").select("id, name").eq("is_active", true).order("name"),
       supabase.from("customers").select("id, full_name").order("full_name").limit(300),
       supabase.from("staff_directory").select("id, full_name, code").eq("is_active", true).order("full_name"),
+      supabase.from("products").select("id, code, name, price").eq("is_active", true).order("name"),
     ]);
 
   // Đơn đã khoá thì chỉ chủ studio sửa được, giống các phần khác của đơn.
@@ -251,6 +252,24 @@ export default async function OrderDetailPage({
           <DeleteOrderButton
             orderId={order.id}
             canDelete={can(staff, "orders.delete") || staff.isOwner}
+          />
+
+          <EditOrderItemsButton
+            orderId={order.id}
+            canEdit={canWriteOrder}
+            currentItems={
+              (order.order_items ?? []).map((it) => ({
+                id: it.id,
+                product_id: null,
+                product_name_snapshot: it.product_name_snapshot,
+                qty: it.qty,
+                unit_price: it.unit_price,
+                discount: it.discount,
+                sort_order: it.sort_order,
+              }))
+            }
+            currentDiscountAmount={order.discount_amount}
+            products={(editProducts.data ?? []) as { id: number; code: string; name: string; price: number }[]}
           />
 
           <Card title="Sản phẩm & dịch vụ">
