@@ -2,8 +2,8 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { dateKey, formatTime } from "@/lib/format";
-import { PageHeader, Card, EmptyState } from "@/components/ui";
+import { dateKey, formatTime, formatMoney, formatDateTime } from "@/lib/format";
+import { PageHeader, Card, EmptyState, StatusPill } from "@/components/ui";
 
 /** Bốn mốc thời gian mà view calendar_events trả về. */
 const KIND_STYLE: Record<string, { dot: string; chip: string; label: string }> = {
@@ -95,6 +95,61 @@ export default async function CalendarPage({
         : null;
 
   const selectedEvents = selectedDay ? (byDay.get(selectedDay) ?? []) : [];
+
+  // Lấy chi tiết đơn hàng cho các sự kiện ngày được chọn
+  const selectedOrderIds = [...new Set(selectedEvents.map((e) => e.order_id))];
+  type OrderDetail = {
+    id: number;
+    code: string;
+    total_amount: number;
+    discount_amount: number;
+    paid_amount: number;
+    remaining_amount: number;
+    shoot_at: string | null;
+    select_at: string | null;
+    edit_due_at: string | null;
+    deliver_at: string | null;
+    makeup_at: string | null;
+    ceremony_at: string | null;
+    wedding_outfit: string | null;
+    wedding_note: string | null;
+    note: string | null;
+    customers: { full_name: string; phone: string | null } | { full_name: string; phone: string | null }[] | null;
+    order_statuses: { name: string; color: string } | { name: string; color: string }[] | null;
+    order_categories: { name: string } | { name: string }[] | null;
+    order_items: { product_name_snapshot: string; qty: number; unit_price: number; discount: number; line_total: number; sort_order: number }[];
+    order_assignments: { role_type: string; staff: { full_name: string; code: string } | { full_name: string; code: string }[] | null }[];
+  };
+
+  let orderDetails: OrderDetail[] = [];
+  if (selectedOrderIds.length > 0) {
+    const { data: details } = await supabase
+      .from("orders")
+      .select(
+        `id, code, total_amount, discount_amount, paid_amount, remaining_amount,
+         shoot_at, select_at, edit_due_at, deliver_at,
+         makeup_at, ceremony_at, wedding_outfit, wedding_note, note,
+         customers!orders_customer_id_fkey ( full_name, phone ),
+         order_statuses ( name, color ),
+         order_categories ( name ),
+         order_items ( product_name_snapshot, qty, unit_price, discount, line_total, sort_order ),
+         order_assignments ( role_type, staff ( full_name, code ) )`,
+      )
+      .in("id", selectedOrderIds);
+    orderDetails = (details ?? []) as unknown as OrderDetail[];
+  }
+
+  const orderMap = new Map(orderDetails.map((o) => [o.id, o]));
+
+  function one<T>(value: T | T[] | null): T | null {
+    if (!value) return null;
+    return Array.isArray(value) ? (value[0] ?? null) : value;
+  }
+
+  const ROLE_LABEL: Record<string, string> = {
+    consult: "Tư vấn", shoot: "Thợ chụp", camera: "Thợ quay phim",
+    edit: "Chỉnh sửa", support: "Hỗ trợ", makeup: "Trang điểm",
+  };
 
   const cells: (string | null)[] = [
     ...Array<null>(leadingBlanks).fill(null),
@@ -251,35 +306,167 @@ export default async function CalendarPage({
               }
             />
           ) : (
-            <ul className="divide-y divide-border">
-              {selectedEvents.map((e) => {
-                const style = KIND_STYLE[e.kind];
+            <div className="divide-y divide-border">
+              {selectedOrderIds.map((orderId) => {
+                const order = orderMap.get(orderId);
+                const eventsForOrder = selectedEvents.filter((e) => e.order_id === orderId);
+                if (!order) return null;
+
+                const customer = one(order.customers);
+                const status = one(order.order_statuses);
+                const category = one(order.order_categories);
+                const items = [...(order.order_items ?? [])].sort(
+                  (a, b) => a.sort_order - b.sort_order,
+                );
+
                 return (
-                  <li
-                    key={`${e.order_id}-${e.kind}`}
-                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="tabular w-12 text-sm font-medium text-ink">
-                        {formatTime(e.starts_at)}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-xs font-medium ${style?.chip ?? "bg-bg text-ink-soft"}`}
-                      >
-                        {e.kind_label}
-                      </span>
-                      <span className="text-sm text-ink">{e.customer_name}</span>
+                  <div key={orderId} className="px-5 py-4 space-y-3">
+                    {/* Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <Link
+                          href={`/orders/${orderId}`}
+                          className="text-sm font-semibold text-brand hover:underline"
+                        >
+                          {order.code}
+                        </Link>
+                        {status && <StatusPill name={status.name} color={status.color} />}
+                        {category && (
+                          <span className="rounded-full bg-bg px-2 py-0.5 text-xs text-ink-muted">
+                            {category.name}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {eventsForOrder.map((e) => {
+                          const style = KIND_STYLE[e.kind];
+                          return (
+                            <span
+                              key={e.kind}
+                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${style?.chip ?? "bg-bg text-ink-soft"}`}
+                            >
+                              {formatTime(e.starts_at)} {e.kind_label}
+                            </span>
+                          );
+                        })}
+                      </div>
                     </div>
+
+                    {/* Khách hàng */}
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                      <span className="text-ink">
+                        <span className="text-ink-soft">Khách:</span>{" "}
+                        {customer?.full_name ?? "—"}
+                      </span>
+                      {customer?.phone && (
+                        <span className="text-ink">
+                          <span className="text-ink-soft">SĐT:</span> {customer.phone}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Lịch hẹn */}
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-soft">
+                      {order.shoot_at && <span>Chụp: {formatDateTime(order.shoot_at)}</span>}
+                      {order.makeup_at && <span>Makeup: {formatDateTime(order.makeup_at)}</span>}
+                      {order.ceremony_at && <span>Ăn hỏi: {formatDateTime(order.ceremony_at)}</span>}
+                      {order.select_at && <span>Chọn ảnh: {formatDateTime(order.select_at)}</span>}
+                      {order.edit_due_at && <span>Hạn sửa: {formatDateTime(order.edit_due_at)}</span>}
+                      {order.deliver_at && <span>Giao: {formatDateTime(order.deliver_at)}</span>}
+                    </div>
+
+                    {/* Phân công */}
+                    {order.order_assignments && order.order_assignments.length > 0 && (
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        {order.order_assignments.map((a, i) => {
+                          const person = one(a.staff);
+                          return (
+                            <span
+                              key={i}
+                              className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5"
+                            >
+                              <span className="text-ink-muted">{ROLE_LABEL[a.role_type] ?? a.role_type}:</span>
+                              <span className="text-ink">{person?.full_name ?? "—"}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Sản phẩm & dịch vụ */}
+                    {items.length > 0 && (
+                      <div className="overflow-x-auto rounded-lg border border-border">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b border-border bg-bg/50 text-left text-ink-soft">
+                              <th className="px-3 py-1.5 font-medium">Nội dung</th>
+                              <th className="px-2 py-1.5 text-right font-medium">SL</th>
+                              <th className="px-2 py-1.5 text-right font-medium">Đơn giá</th>
+                              <th className="px-2 py-1.5 text-right font-medium">CK</th>
+                              <th className="px-3 py-1.5 text-right font-medium">Thành tiền</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {items.map((it, i) => (
+                              <tr key={i} className="border-b border-border last:border-0">
+                                <td className="px-3 py-1.5 text-ink">{it.product_name_snapshot}</td>
+                                <td className="tabular px-2 py-1.5 text-right text-ink-soft">{it.qty}</td>
+                                <td className="tabular px-2 py-1.5 text-right text-ink-soft">{formatMoney(it.unit_price)}</td>
+                                <td className="tabular px-2 py-1.5 text-right text-ink-soft">{it.discount ? formatMoney(it.discount) : "—"}</td>
+                                <td className="tabular px-3 py-1.5 text-right font-medium text-ink">{formatMoney(it.line_total)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Tổng tiền */}
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+                      <span>
+                        <span className="text-ink-soft">Tổng:</span>{" "}
+                        <span className="font-medium text-ink">{formatMoney(order.total_amount)}</span>
+                      </span>
+                      {order.discount_amount > 0 && (
+                        <span>
+                          <span className="text-ink-soft">Giảm:</span>{" "}
+                          <span className="text-ink">{formatMoney(order.discount_amount)}</span>
+                        </span>
+                      )}
+                      <span>
+                        <span className="text-ink-soft">Đã thu:</span>{" "}
+                        <span className="text-ok">{formatMoney(order.paid_amount)}</span>
+                      </span>
+                      <span>
+                        <span className="text-ink-soft">Còn lại:</span>{" "}
+                        <span className={`font-semibold ${order.remaining_amount > 0 ? "text-danger" : "text-ok"}`}>
+                          {formatMoney(order.remaining_amount)}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Dịch vụ ngày cưới */}
+                    {(order.wedding_outfit || order.wedding_note) && (
+                      <div className="text-xs text-ink-soft space-y-0.5">
+                        {order.wedding_outfit && <p>Trang phục: {order.wedding_outfit}</p>}
+                        {order.wedding_note && <p>Ghi chú cưới: {order.wedding_note}</p>}
+                      </div>
+                    )}
+
+                    {order.note && (
+                      <p className="text-xs text-ink-muted">Ghi chú: {order.note}</p>
+                    )}
+
                     <Link
-                      href={`/orders/${e.order_id}`}
-                      className="tabular text-sm text-brand hover:underline"
+                      href={`/orders/${orderId}`}
+                      className="inline-block text-xs font-medium text-brand hover:underline"
                     >
-                      {e.code}
+                      Xem chi tiết & chỉnh sửa →
                     </Link>
-                  </li>
+                  </div>
                 );
               })}
-            </ul>
+            </div>
           )}
         </Card>
       </div>
